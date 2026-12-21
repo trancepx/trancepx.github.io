@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Must Watch at Least Once — From Steve Eazey</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Google+Sans+Code:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --pad-x: clamp(24px, 8vw, 96px);
+      --paper: #0B0D10;
+      --ink: #FFFFFF;
+      --ink2: #E6E9EE;
+      --mute: #C8CDD4;
+      --hair: rgba(255, 255, 255, 0.14);
+      --accent: #E5A93C;
+      --accent-text: #F2C166;
+      --accent-2: #5DA9E9;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--paper);
+      color: var(--ink);
+      font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      padding: 56px var(--pad-x) 88px;
+      line-height: 1.5;
+    }
+
+    /* Header */
+    .hero {
+      border-bottom: 2px solid var(--ink);
+      padding-bottom: 22px;
+      margin-bottom: 28px;
+    }
+
+    h1 {
+      margin: 0 0 12px;
+      font-family: "Instrument Serif", Georgia, serif;
+      font-weight: 400;
+      font-size: clamp(48px, 6.8vw, 80px);
+      line-height: 1.02;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .hero-sub {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+
+    .deck {
+      margin: 0;
+      max-width: 60ch;
+      font-size: 14px;
+      color: var(--mute);
+      line-height: 1.55;
+    }
+
+    .author-tag {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 500;
+      color: var(--ink);
+      white-space: nowrap;
+      letter-spacing: 0.01em;
+    }
+
+    /* List Header */
+    .list-head {
+      display: grid;
+      grid-template-columns: 44px 128px 1fr;
+      gap: 24px;
+      align-items: center;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--hair);
+      font-family: "Google Sans Code", monospace;
+      font-size: 12px;
+      color: var(--mute);
+    }
+
+    .list-head .head-label {
+      grid-column: 2 / -1;
+    }
+
+    /* Film Row */
+    .film-row {
+      display: grid;
+      grid-template-columns: 44px 128px 1fr;
+      gap: 24px;
+      align-items: center;
+      padding: 28px 0;
+      border-bottom: 1px solid var(--hair);
+    }
+
+    .film-row:last-child {
+      border-bottom: 2px solid var(--ink);
+    }
+
+    .col-rank {
+      font-family: "Google Sans Code", monospace;
+      font-size: 14px;
+      color: var(--mute);
+    }
+
+    .poster-wrap {
+      width: 128px;
+      aspect-ratio: 2 / 3;
+      overflow: hidden;
+      background-color: #14171C;
+    }
+
+    .poster-wrap img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .film-body {
+      min-width: 0;
+    }
+
+    .title-line {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin: 0 0 6px;
+    }
+
+    .film-title {
+      margin: 0;
+      font-family: "Instrument Serif", Georgia, serif;
+      font-weight: 400;
+      font-size: clamp(32px, 3.8vw, 44px);
+      line-height: 1.05;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+
+    .film-year {
+      font-family: "Google Sans Code", monospace;
+      font-size: 13px;
+      color: var(--ink2);
+      border: 1px solid var(--hair);
+      padding: 2px 8px;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+
+    .film-meta {
+      margin: 0 0 12px;
+      font-size: 13px;
+      color: var(--ink2);
+    }
+
+    .film-meta .sep {
+      color: var(--mute);
+      margin: 0 6px;
+    }
+
+    .film-desc {
+      margin: 0 0 16px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--mute);
+      max-width: 66ch;
+    }
+
+    /* Inline Ratings Bars */
+    .ratings {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-width: 560px;
+    }
+
+    .rating-row {
+      display: grid;
+      grid-template-columns: 44px 1fr 54px;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .rating-label {
+      font-family: "Google Sans Code", monospace;
+      font-size: 12px;
+      color: var(--ink2);
+      text-align: right;
+    }
+
+    .rating-track {
+      width: 100%;
+      height: 8px;
+      background-color: rgba(255, 255, 255, 0.08);
+      position: relative;
+    }
+
+    .rating-fill {
+      height: 100%;
+    }
+
+    .rating-fill.imdb {
+      background-color: var(--accent);
+    }
+
+    .rating-fill.rt {
+      background-color: var(--accent-2);
+    }
+
+    .rating-val {
+      font-family: "Google Sans Code", monospace;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .rating-val.imdb {
+      color: var(--accent-text);
+    }
+
+    @media screen and (max-width: 640px) {
+      body {
+        padding: 36px 20px 64px;
+      }
+      .list-head {
+        grid-template-columns: 92px 1fr;
+      }
+      .list-head .head-rank {
+        display: none;
+      }
+      .list-head .head-label {
+        grid-column: 1 / -1;
+      }
+      .film-row {
+        grid-template-columns: 92px 1fr;
+        gap: 16px;
+        align-items: start;
+      }
+      .col-rank {
+        display: none;
+      }
+      .poster-wrap {
+        width: 92px;
+      }
+    }
+
+    @media print {
+      @page { size: A4; margin: 12mm 8mm; background: var(--paper, #0B0D10); }
+      :root { --pad-x: 4mm; }
+      html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      body { margin: 0 !important; padding: 0 var(--pad-x) !important; }
+      .film-row { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <h1>Must Watch at Least Once</h1>
+    <div class="hero-sub">
+      <p class="deck">Five landmark films spanning medieval allegory, surrealist pilgrimage, animated sci-fi, jungle obsession, and extreme immersion — formatted with full titles, directors, genres, IMDb and Rotten Tomatoes ratings, and premises.</p>
+      <p class="author-tag">From Steve Eazey</p>
+    </div>
+  </header>
+
+  <main>
+    <div class="list-head">
+      <span class="head-rank">#</span>
+      <span class="head-label">Film &amp; Premise</span>
+    </div>
+
+    <article class="film-row">
+      <div class="col-rank">01</div>
+      <div class="poster-wrap">
+        <img src="https://cdn.posteritati.com/posters/000/000/056/962/the-seventh-seal-md-web.jpg" alt="The Seventh Seal (1957) official poster" />
+      </div>
+      <div class="film-body">
+        <div class="title-line">
+          <h2 class="film-title">The Seventh Seal</h2>
+          <span class="film-year">1957</span>
+        </div>
+        <p class="film-meta">Ingmar Bergman<span class="sep">|</span>Historical Drama, Fantasy</p>
+        <p class="film-desc">A disillusioned medieval knight returning from the Crusades during the Black Plague challenges Death to a chess match to buy time for a single meaningful act.</p>
+        <div class="ratings">
+          <div class="rating-row">
+            <span class="rating-label">IMDb</span>
+            <div class="rating-track"><div class="rating-fill imdb" style="width: 81%;"></div></div>
+            <span class="rating-val imdb">8.1/10</span>
+          </div>
+          <div class="rating-row">
+            <span class="rating-label">RT</span>
+            <div class="rating-track"><div class="rating-fill rt" style="width: 93%;"></div></div>
+            <span class="rating-val">93%</span>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <article class="film-row">
+      <div class="col-rank">02</div>
+      <div class="poster-wrap">
+        <img src="https://cdn.posteritati.com/posters/000/000/062/944/the-holy-mountain-md-web.jpg" alt="The Holy Mountain (1973) official poster" />
+      </div>
+      <div class="film-body">
+        <div class="title-line">
+          <h2 class="film-title">The Holy Mountain</h2>
+          <span class="film-year">1973</span>
+        </div>
+        <p class="film-meta">Alejandro Jodorowsky<span class="sep">|</span>Surrealist, Fantasy</p>
+        <p class="film-desc">An alchemist gathers a group of powerful, corrupt figures representing the planets and leads them on a surreal pilgrimage to displace the immortals atop the Holy Mountain.</p>
+        <div class="ratings">
+          <div class="rating-row">
+            <span class="rating-label">IMDb</span>
+            <div class="rating-track"><div class="rating-fill imdb" style="width: 77%;"></div></div>
+            <span class="rating-val imdb">7.7/10</span>
+          </div>
+          <div class="rating-row">
+            <span class="rating-label">RT</span>
+            <div class="rating-track"><div class="rating-fill rt" style="width: 85%;"></div></div>
+            <span class="rating-val">85%</span>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <article class="film-row">
+      <div class="col-rank">03</div>
+      <div class="poster-wrap">
+        <img src="https://cdn.posteritati.com/posters/000/000/051/472/fantastic-planet-md-web.jpg" alt="Fantastic Planet (1973) official poster" />
+      </div>
+      <div class="film-body">
+        <div class="title-line">
+          <h2 class="film-title">Fantastic Planet</h2>
+          <span class="film-year">1973</span>
+        </div>
+        <p class="film-meta">René Laloux<span class="sep">|</span>Animated Sci-Fi</p>
+        <p class="film-desc">On a bizarre alien world where giant blue humanoids keep tiny humans as pets, an educated captive sparks a rebellion for freedom.</p>
+        <div class="ratings">
+          <div class="rating-row">
+            <span class="rating-label">IMDb</span>
+            <div class="rating-track"><div class="rating-fill imdb" style="width: 76%;"></div></div>
+            <span class="rating-val imdb">7.6/10</span>
+          </div>
+          <div class="rating-row">
+            <span class="rating-label">RT</span>
+            <div class="rating-track"><div class="rating-fill rt" style="width: 91%;"></div></div>
+            <span class="rating-val">91%</span>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <article class="film-row">
+      <div class="col-rank">04</div>
+      <div class="poster-wrap">
+        <img src="https://cdn.posteritati.com/posters/000/000/067/501/aguirre-the-wrath-of-god-md-web.jpg" alt="Aguirre, the Wrath of God (1972) official poster" />
+      </div>
+      <div class="film-body">
+        <div class="title-line">
+          <h2 class="film-title">Aguirre, the Wrath of God</h2>
+          <span class="film-year">1972</span>
+        </div>
+        <p class="film-meta">Werner Herzog<span class="sep">|</span>Historical Drama, Adventure</p>
+        <p class="film-desc">A ruthless Spanish conquistador leads a doomed expedition deeper into the Peruvian jungle in obsessive pursuit of the mythical city of El Dorado.</p>
+        <div class="ratings">
+          <div class="rating-row">
+            <span class="rating-label">IMDb</span>
+            <div class="rating-track"><div class="rating-fill imdb" style="width: 77%;"></div></div>
+            <span class="rating-val imdb">7.7/10</span>
+          </div>
+          <div class="rating-row">
+            <span class="rating-label">RT</span>
+            <div class="rating-track"><div class="rating-fill rt" style="width: 96%;"></div></div>
+            <span class="rating-val">96%</span>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <article class="film-row">
+      <div class="col-rank">05</div>
+      <div class="poster-wrap">
+        <img src="https://www.scifi-movies.com/images/contenu/data/0003246/affiche-il-est-difficile-d-etre-un-dieu-it-s-hard-to-be-a-god-2013-4.jpg" alt="Hard to Be a God (2013) official poster" />
+      </div>
+      <div class="film-body">
+        <div class="title-line">
+          <h2 class="film-title">Hard to Be a God</h2>
+          <span class="film-year">2013</span>
+        </div>
+        <p class="film-meta">Aleksei German<span class="sep">|</span>Sci-Fi, Drama</p>
+        <p class="film-desc">Sent to observe a brutal, mud-soaked medieval planet, a scientist from Earth struggles to rescue persecuted intellectuals without violating his mission not to interfere.</p>
+        <div class="ratings">
+          <div class="rating-row">
+            <span class="rating-label">IMDb</span>
+            <div class="rating-track"><div class="rating-fill imdb" style="width: 67%;"></div></div>
+            <span class="rating-val imdb">6.7/10</span>
+          </div>
+          <div class="rating-row">
+            <span class="rating-label">RT</span>
+            <div class="rating-track"><div class="rating-fill rt" style="width: 95%;"></div></div>
+            <span class="rating-val">95%</span>
+          </div>
+        </div>
+      </div>
+    </article>
+  </main>
+</body>
+</html>
