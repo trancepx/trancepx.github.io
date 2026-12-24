@@ -1,1 +1,2 @@
 Early version, and first one shot output, Will eventually replace this with an updated version, but is a great demonstration of whats possible with a single prompt and ~10 Minutes specing out the requirements or goal. Minutes spent making it, hours spent using! Tried quite a few heighmap viewers and editors, none had the tools I need like global blurring, blur brush, and arbitrary image ratios with 16BIT PNGS. 
+<img width="854" height="499" alt="heightmap_wip" src="https://github.com/user-attachments/assets/9ee224f2-fa0d-4fe6-ab57-f2ca28589c5e" />
