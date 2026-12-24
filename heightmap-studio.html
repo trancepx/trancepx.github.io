@@ -1,0 +1,789 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Heightmap Studio</title>
+<style>
+:root{--bg:#14171a;--panel:#1c2024;--line:#30363d;--text:#dfe3e6;--dim:#8b949e;--acc:#e8a13a}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:13px/1.4 system-ui,Segoe UI,sans-serif}
+body{display:flex}
+aside{width:280px;flex:none;background:var(--panel);border-right:1px solid var(--line);overflow-y:auto}
+section{padding:12px 14px;border-bottom:1px solid var(--line)}
+h1{font-size:15px}
+h2{font-size:12px;color:var(--dim);margin-bottom:8px;font-weight:600}
+label{display:block;margin-top:8px}
+label output{float:right;color:var(--dim);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+select,button{background:#262b31;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:6px 8px;font:inherit;cursor:pointer}
+select{width:100%;margin-top:3px}
+button:hover{border-color:var(--acc)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc)}
+.row{display:flex;gap:6px;margin-top:6px}
+.row>*{flex:1}
+.tools button.on{background:var(--acc);color:#14171a;border-color:var(--acc);font-weight:600}
+#drop{border:1px dashed #59636e;border-radius:6px;padding:14px;text-align:center;cursor:pointer;margin-top:8px}
+#drop:hover,body.drag #drop{border-color:var(--acc);background:#2a2620}
+#info,.hint{color:var(--dim);font-size:12px;margin-top:8px}
+main{flex:1;position:relative;min-width:0}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+#msg{position:absolute;left:12px;bottom:12px;max-width:80%;background:#000c;padding:7px 11px;border-radius:5px;display:none}
+#msg.err{border:1px solid #e5534b}
+body.drag main::after{content:"Drop PNG to load heightmap";position:absolute;inset:12px;border:2px dashed var(--acc);border-radius:10px;display:grid;place-items:center;background:#0008;font-size:18px;pointer-events:none}
+@media(max-width:700px){body{flex-direction:column-reverse}aside{width:100%;height:45%}main{height:55%;flex:none}}
+</style>
+</head>
+<body>
+<aside>
+<section>
+  <h1>Heightmap Studio</h1>
+  <div id="drop" tabindex="0" role="button">Drop a PNG here or click to open<br><span class="hint">16-bit or 8-bit, up to 4096 × 4096</span></div>
+  <input id="file" type="file" accept="image/png,.png" hidden>
+  <div id="info"></div>
+</section>
+<section>
+  <h2>Mesh</h2>
+  <label>Smoothing <output id="o_smooth"></output><input id="smooth" type="range" min="0" max="1" step="0.01" value="0"></label>
+  <label>Height scale <output id="o_hscale"></output><input id="hscale" type="range" min="0" max="1" step="0.005" value="0.25"></label>
+  <label>Mesh detail (vertices per side)<select id="detail"><option>256</option><option>512</option><option selected>1024</option><option>2048</option><option>4096</option></select></label>
+  <label><input id="wire" type="checkbox"> Show vertex grid</label>
+</section>
+<section>
+  <h2>Tool</h2>
+  <div class="row tools"><button data-tool="orbit" class="on">Orbit (1)</button><button data-tool="raise">Raise (2)</button></div>
+  <div class="row tools"><button data-tool="lower">Lower (3)</button><button data-tool="blur">Smooth (4)</button></div>
+  <label>Brush strength <output id="o_strength"></output><input id="strength" type="range" min="0" max="10" step="0.1" value="4"></label>
+  <label>Brush size <output id="o_size"></output><input id="size" type="range" min="0" max="1" step="0.001" value="0.5"></label>
+  <label>Blur radius (Smooth brush) <output id="o_brad"></output><input id="brad" type="range" min="1" max="32" step="1" value="8"></label>
+  <div class="row"><button id="undo">Undo</button><button id="redo">Redo</button></div>
+  <div class="hint">Right-drag orbits, Shift or middle-drag pans, wheel zooms. [ and ] resize the brush. Ctrl inverts Raise/Lower.</div>
+</section>
+<section>
+  <h2>Surface</h2>
+  <label>Shading<select id="mode"><option value="0">Clay</option><option value="1" selected>Elevation tint</option><option value="2">Slope</option><option value="3">Texture</option></select></label>
+  <div class="row"><button id="texbtn">Load texture image</button></div>
+  <input id="texfile" type="file" accept="image/*" hidden>
+  <label>Texture tiling <output id="o_tile"></output><input id="tile" type="range" min="1" max="32" step="1" value="1"></label>
+  <label>Sun direction <output id="o_sun"></output><input id="sun" type="range" min="0" max="360" step="1" value="315"></label>
+</section>
+<section>
+  <h2>Export (includes smoothing and edits)</h2>
+  <div class="row"><button id="exppng">16-bit PNG</button><button id="expobj">OBJ mesh</button></div>
+  <div class="hint">OBJ uses the mesh detail above, up to 2048.</div>
+</section>
+</aside>
+<main><canvas id="c"></canvas><div id="msg" role="status"></div></main>
+<script>
+'use strict';
+// ---------- PNG codec (browser image decoding drops to 8-bit, so decode by hand) ----------
+async function pipe(parts, stream) {
+  return new Uint8Array(await new Response(new Blob(parts).stream().pipeThrough(stream)).arrayBuffer());
+}
+
+async function decodePNG(buf, maxSize) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  if (u8.length < 33 || dv.getUint32(0) !== 0x89504e47 || dv.getUint32(4) !== 0x0d0a1a0a)
+    throw new Error('Not a PNG file.');
+  let w, h, depth, type, interlace, palette;
+  const idat = [];
+  for (let p = 8; p + 8 <= u8.length;) {
+    const len = dv.getUint32(p), name = String.fromCharCode(...u8.subarray(p + 4, p + 8));
+    const d = u8.subarray(p + 8, p + 8 + len);
+    if (name === 'IHDR') {
+      w = dv.getUint32(p + 8); h = dv.getUint32(p + 12);
+      depth = d[8]; type = d[9]; interlace = d[12];
+      if (w > maxSize || h > maxSize) throw new Error(`Image is ${w}×${h}; the limit is ${maxSize}×${maxSize}.`);
+      if (w < 2 || h < 2) throw new Error('Image must be at least 2×2.');
+    } else if (name === 'PLTE') palette = d;
+    else if (name === 'IDAT') idat.push(d);
+    else if (name === 'IEND') break;
+    p += 12 + len;
+  }
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type];
+  if (!w || !channels || !idat.length) throw new Error('Unsupported or damaged PNG.');
+  const raw = await pipe(idat, new DecompressionStream('deflate'));
+  const bpp = Math.max(1, channels * depth >> 3);
+  const out = new Float32Array(w * h);
+  const max = (1 << depth) - 1;
+  const passes = interlace
+    ? [[0,0,8,8],[4,0,8,8],[0,4,4,8],[2,0,4,4],[0,2,2,4],[1,0,2,2],[0,1,1,2]]
+    : [[0,0,1,1]];
+  let pos = 0;
+  for (const [x0, y0, dx, dy] of passes) {
+    const pw = Math.ceil((w - x0) / dx), ph = Math.ceil((h - y0) / dy);
+    if (pw <= 0 || ph <= 0) continue;
+    const stride = Math.ceil(pw * channels * depth / 8);
+    let prev = new Uint8Array(stride), cur = new Uint8Array(stride);
+    for (let y = 0; y < ph; y++) {
+      const f = raw[pos++];
+      if (pos + stride > raw.length) throw new Error('PNG data is truncated.');
+      cur.set(raw.subarray(pos, pos + stride)); pos += stride;
+      if (f === 1) for (let i = bpp; i < stride; i++) cur[i] += cur[i - bpp];
+      else if (f === 2) for (let i = 0; i < stride; i++) cur[i] += prev[i];
+      else if (f === 3) for (let i = 0; i < stride; i++) cur[i] += ((i >= bpp ? cur[i - bpp] : 0) + prev[i]) >> 1;
+      else if (f === 4) for (let i = 0; i < stride; i++) {
+        const a = i >= bpp ? cur[i - bpp] : 0, b = prev[i], c = i >= bpp ? prev[i - bpp] : 0;
+        const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - 2 * c);
+        cur[i] += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      const sample = n => depth === 16 ? (cur[2 * n] << 8) | cur[2 * n + 1]
+        : depth === 8 ? cur[n]
+        : (cur[(n * depth) >> 3] >> (8 - depth - ((n * depth) & 7))) & max;
+      const row = (y0 + y * dy) * w;
+      for (let x = 0; x < pw; x++) {
+        const n = x * channels;
+        let r, g, b;
+        if (type === 3) { const i = sample(n) * 3; r = palette[i] / 255; g = palette[i + 1] / 255; b = palette[i + 2] / 255; }
+        else if (type === 2 || type === 6) { r = sample(n) / max; g = sample(n + 1) / max; b = sample(n + 2) / max; }
+        else r = g = b = sample(n) / max;
+        out[row + x0 + x * dx] = r === g && g === b ? r : 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      [prev, cur] = [cur, prev];
+    }
+    if (!interlace) break;
+    await new Promise(r => setTimeout(r));
+  }
+  return { w, h, depth, data: out };
+}
+
+const CRC = new Uint32Array(256).map((_, n) => {
+  for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+  return n >>> 0;
+});
+function pngChunk(name, data) {
+  const out = new Uint8Array(12 + data.length), dv = new DataView(out.buffer);
+  dv.setUint32(0, data.length);
+  for (let i = 0; i < 4; i++) out[4 + i] = name.charCodeAt(i);
+  out.set(data, 8);
+  let c = 0xffffffff;
+  for (let i = 4; i < 8 + data.length; i++) c = CRC[(c ^ out[i]) & 255] ^ (c >>> 8);
+  dv.setUint32(8 + data.length, (c ^ 0xffffffff) >>> 0);
+  return out;
+}
+async function encodePNG16(data, w, h) {
+  const stride = w * 2, raw = new Uint8Array((stride + 1) * h);
+  let prev = new Uint8Array(stride), cur = new Uint8Array(stride);
+  for (let y = 0, p = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const v = Math.round(Math.min(1, Math.max(0, data[y * w + x])) * 65535);
+      cur[2 * x] = v >> 8; cur[2 * x + 1] = v & 255;
+    }
+    raw[p++] = 2; // "up" filter
+    for (let i = 0; i < stride; i++) raw[p++] = cur[i] - prev[i];
+    [prev, cur] = [cur, prev];
+  }
+  const ihdr = new Uint8Array(13), dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, w); dv.setUint32(4, h); ihdr[8] = 16;
+  const z = await pipe([raw], new CompressionStream('deflate'));
+  return new Blob([new Uint8Array([137,80,78,71,13,10,26,10]), pngChunk('IHDR', ihdr), pngChunk('IDAT', z), pngChunk('IEND', new Uint8Array(0))], { type: 'image/png' });
+}
+// ---------- GPU heightfield: the height data lives in float textures ----------
+const $ = id => document.getElementById(id);
+const canvas = $('c');
+let msgTimer;
+function say(text, err = false, keep = false) {
+  const m = $('msg');
+  clearTimeout(msgTimer);
+  m.textContent = text; m.className = err ? 'err' : ''; m.style.display = text ? 'block' : 'none';
+  if (text && !keep) msgTimer = setTimeout(() => m.style.display = 'none', err ? 8000 : 3000);
+}
+const gl = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' });
+if (!gl || !gl.getExtension('EXT_color_buffer_float')) {
+  say('This tool needs WebGL2 with float render targets. Try a current Chrome, Edge or Firefox with hardware acceleration on.', true, true);
+  throw new Error('WebGL2 unavailable');
+}
+const MAX_SIZE = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(t);
+    gl.shaderSource(s, '#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n' + src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) - 1; i >= 0; i--) {
+    const name = gl.getActiveUniform(p, i).name;
+    u[name] = gl.getUniformLocation(p, name);
+  }
+  return { p, u };
+}
+
+const FULL_VS = `void main(){ gl_Position = vec4(vec2((gl_VertexID<<1)&2, gl_VertexID&2)*2.0-1.0, 0, 1); }`;
+const BLUR_FN = `
+uniform sampler2D uSrc; uniform int uRadius; uniform float uSigma;
+float blur1(ivec2 p, ivec2 dir){
+  ivec2 hi = textureSize(uSrc,0)-1;
+  float sum = 0.0, tot = 0.0;
+  for(int i=-uRadius;i<=uRadius;i++){
+    float w = exp(-0.5*float(i*i)/(uSigma*uSigma));
+    sum += w*texelFetch(uSrc, clamp(p+dir*i, ivec2(0), hi), 0).r; tot += w;
+  }
+  return sum/tot;
+}`;
+const BRUSH_FN = `
+uniform vec2 uA, uB; uniform float uSize;
+float falloff(vec2 p){
+  vec2 ab = uB-uA;
+  float t = clamp(dot(p-uA,ab)/max(dot(ab,ab),1e-6), 0.0, 1.0);
+  float d = length(p-uA-ab*t)/uSize;
+  float k = clamp(1.0-d*d, 0.0, 1.0);
+  return k*k;
+}`;
+const progBlur = program(FULL_VS, BLUR_FN + `
+uniform ivec2 uDir; out vec4 o;
+void main(){ o = vec4(blur1(ivec2(gl_FragCoord.xy), uDir)); }`);
+const progRaise = program(FULL_VS, BRUSH_FN + `
+uniform sampler2D uSrc; uniform float uAmount; out vec4 o;
+void main(){
+  float h = texelFetch(uSrc, ivec2(gl_FragCoord.xy), 0).r;
+  o = vec4(clamp(h + uAmount*falloff(gl_FragCoord.xy), 0.0, 1.0));
+}`);
+const progSoften = program(FULL_VS, BLUR_FN + BRUSH_FN + `
+uniform sampler2D uOrig; uniform float uAmount; out vec4 o;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float h = texelFetch(uOrig, p, 0).r;
+  float f = falloff(gl_FragCoord.xy);
+  o = vec4(f > 0.0 ? mix(h, blur1(p, ivec2(0,1)), clamp(uAmount*f, 0.0, 1.0)) : h);
+}`);
+
+let W = 0, H = 0;
+let base, smoothT, tmpA, tmpB; // {tex, fbo}
+let sigma = 0;
+
+function makeTex(w, h, data = null) {
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  if (data) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RED, gl.FLOAT, data);
+  return tex;
+}
+function makeTarget(data) {
+  const tex = makeTex(W, H, data), fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('GPU could not allocate the heightmap (out of memory?).');
+  return { tex, fbo };
+}
+function bind(unit, tex) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); }
+
+// Run a full-screen pass limited to rect r = [x0,y0,x1,y1]
+function pass(target, prog, r, setup) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+  gl.viewport(0, 0, W, H);
+  gl.disable(gl.DEPTH_TEST);
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+  gl.useProgram(prog.p);
+  setup(prog.u);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.disable(gl.SCISSOR_TEST);
+}
+const grow = (r, x, y) => [Math.max(0, r[0] - x), Math.max(0, r[1] - y), Math.min(W, r[2] + x), Math.min(H, r[3] + y)];
+function copyRect(from, toTex, r) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, from.fbo);
+  bind(0, toTex);
+  gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, r[0], r[1], r[0], r[1], r[2] - r[0], r[3] - r[1]);
+}
+
+// Global smoothing is non-destructive: smoothT = gaussian(base), recomputed only where needed
+function resmooth(rect) {
+  if (sigma <= 0) return;
+  const radius = Math.ceil(sigma * 2.5), r = grow(rect, radius, radius);
+  const T = 512; // tiles keep slow GPUs from hitting the driver watchdog
+  const run = (dst, src, area, dx, dy) => {
+    for (let y = area[1]; y < area[3]; y += T)
+      for (let x = area[0]; x < area[2]; x += T) {
+        pass(dst, progBlur, [x, y, Math.min(x + T, area[2]), Math.min(y + T, area[3])], u => {
+          bind(0, src.tex); gl.uniform1i(u.uSrc, 0);
+          gl.uniform1i(u.uRadius, radius); gl.uniform1f(u.uSigma, sigma); gl.uniform2i(u.uDir, dx, dy);
+        });
+        gl.flush();
+      }
+  };
+  run(tmpA, base, grow(r, 0, radius), 1, 0);
+  run(smoothT, tmpA, r, 0, 1);
+}
+const shown = () => sigma > 0 ? smoothT : base;
+
+// One brush step along segment a→b (texel coords), dt seconds
+function dab(tool, a, b, size, strength, blurRadius, dt) {
+  if (strength <= 0) return;
+  const r = grow([
+    Math.floor(Math.min(a[0], b[0]) - size), Math.floor(Math.min(a[1], b[1]) - size),
+    Math.ceil(Math.max(a[0], b[0]) + size), Math.ceil(Math.max(a[1], b[1]) + size)], 0, 0);
+  if (r[2] <= r[0] || r[3] <= r[1]) return;
+  saveTiles(r);
+  const brush = u => { gl.uniform2fv(u.uA, a); gl.uniform2fv(u.uB, b); gl.uniform1f(u.uSize, size); };
+  if (tool === 'blur') {
+    const s = Math.max(0.5, blurRadius / 2.5);
+    const common = u => { gl.uniform1i(u.uRadius, blurRadius); gl.uniform1f(u.uSigma, s); gl.uniform1i(u.uSrc, 0); };
+    pass(tmpA, progBlur, grow(r, 0, blurRadius), u => { bind(0, base.tex); common(u); gl.uniform2i(u.uDir, 1, 0); });
+    pass(tmpB, progSoften, r, u => {
+      bind(0, tmpA.tex); bind(1, base.tex); common(u); gl.uniform1i(u.uOrig, 1); brush(u);
+      gl.uniform1f(u.uAmount, 1 - Math.exp(-strength * dt * 2.5));
+    });
+  } else {
+    pass(tmpB, progRaise, r, u => {
+      bind(0, base.tex); gl.uniform1i(u.uSrc, 0); brush(u);
+      gl.uniform1f(u.uAmount, (tool === 'lower' ? -1 : 1) * strength * 0.04 * dt);
+    });
+  }
+  copyRect(tmpB, base.tex, r);
+  resmooth(r);
+}
+
+// ---------- undo: only the 256px tiles a stroke touches are kept, on the GPU ----------
+const TILE = 256, UNDO_TILES = 1536; // about 384 MB
+let undoStack = [], redoStack = [], stroke = null;
+function grab(r) {
+  const tex = makeTex(r[2] - r[0], r[3] - r[1]);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, base.fbo);
+  gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, r[0], r[1], r[2] - r[0], r[3] - r[1]);
+  return { r, tex };
+}
+function saveTiles(rect) {
+  if (!stroke) return;
+  for (let ty = rect[1] / TILE | 0; ty * TILE < rect[3]; ty++)
+    for (let tx = rect[0] / TILE | 0; tx * TILE < rect[2]; tx++) {
+      const key = tx + ',' + ty;
+      if (!stroke.has(key)) stroke.set(key, grab([tx * TILE, ty * TILE, Math.min(W, (tx + 1) * TILE), Math.min(H, (ty + 1) * TILE)]));
+    }
+}
+const freeStep = s => s.forEach(t => gl.deleteTexture(t.tex));
+function endStroke() {
+  if (stroke && stroke.size) {
+    undoStack.push([...stroke.values()]);
+    redoStack.forEach(freeStep); redoStack = [];
+    let n = undoStack.reduce((a, s) => a + s.length, 0);
+    while (n > UNDO_TILES && undoStack.length > 1) { const s = undoStack.shift(); n -= s.length; freeStep(s); }
+  }
+  stroke = null;
+}
+function history(from, to) {
+  const step = from.pop();
+  if (!step) return false;
+  const fbo = gl.createFramebuffer(), box = [W, H, 0, 0];
+  to.push(step.map(({ r, tex }) => {
+    const now = grab(r);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    bind(0, base.tex);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, r[0], r[1], 0, 0, r[2] - r[0], r[3] - r[1]);
+    gl.deleteTexture(tex);
+    box[0] = Math.min(box[0], r[0]); box[1] = Math.min(box[1], r[1]);
+    box[2] = Math.max(box[2], r[2]); box[3] = Math.max(box[3], r[3]);
+    return now;
+  }));
+  gl.deleteFramebuffer(fbo);
+  resmooth(box);
+  return true;
+}
+
+function setHeightmap(w, h, data) {
+  for (const t of [base, smoothT, tmpA, tmpB]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); }
+  undoStack.forEach(freeStep); redoStack.forEach(freeStep); undoStack = []; redoStack = []; stroke = null;
+  W = w; H = h;
+  base = makeTarget(data); smoothT = makeTarget(); tmpA = makeTarget(); tmpB = makeTarget();
+}
+
+// Read the displayed heights back to the CPU (export only)
+function readHeights() {
+  const out = new Float32Array(W * H), strip = new Float32Array(W * Math.min(H, 256) * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shown().fbo);
+  for (let y = 0; y < H; y += 256) {
+    const n = Math.min(256, H - y);
+    gl.readPixels(0, y, W, n, gl.RGBA, gl.FLOAT, strip);
+    for (let i = 0; i < W * n; i++) out[y * W + i] = strip[i * 4];
+  }
+  return out;
+}
+// ---------- mesh rendering: no vertex data, one index chunk instanced over the grid ----------
+const CHUNK = 128;
+const MESH_VS = `
+uniform sampler2D uHeight; uniform mat4 uMVP; uniform int uN; uniform float uScale; uniform vec2 uExtent;
+out vec2 vUV; out vec3 vPos;
+float bil(vec2 p){
+  ivec2 hi = textureSize(uHeight,0)-1; ivec2 i = ivec2(p); vec2 f = p-vec2(i);
+  ivec2 j = min(i+1, hi);
+  return mix(mix(texelFetch(uHeight,i,0).r, texelFetch(uHeight,ivec2(j.x,i.y),0).r, f.x),
+             mix(texelFetch(uHeight,ivec2(i.x,j.y),0).r, texelFetch(uHeight,j,0).r, f.x), f.y);
+}
+void main(){
+  int per = (uN-2)/${CHUNK}+1;
+  ivec2 v = ivec2(gl_VertexID%${CHUNK + 1}, gl_VertexID/${CHUNK + 1}) + ivec2(gl_InstanceID%per, gl_InstanceID/per)*${CHUNK};
+  vUV = vec2(min(v, ivec2(uN-1)))/float(uN-1);
+  float h = bil(vUV*vec2(textureSize(uHeight,0)-1));
+  vPos = vec3((vUV.x-0.5)*uExtent.x, h*uScale, (vUV.y-0.5)*uExtent.y);
+  gl_Position = uMVP*vec4(vPos,1);
+}`;
+const progMesh = program(MESH_VS, `
+uniform sampler2D uHeight, uTex; uniform float uScale, uTile, uRing; uniform vec2 uExtent, uCursor; uniform vec3 uSun;
+uniform int uMode, uWire, uN;
+in vec2 vUV; in vec3 vPos; out vec4 o;
+float at(ivec2 p){ return texelFetch(uHeight, clamp(p, ivec2(0), textureSize(uHeight,0)-1), 0).r; }
+vec3 nrm(ivec2 p){
+  vec2 cell = uExtent/vec2(textureSize(uHeight,0)-1);
+  return vec3(-(at(p+ivec2(1,0))-at(p-ivec2(1,0)))*uScale/(2.0*cell.x), 1.0,
+              -(at(p+ivec2(0,1))-at(p-ivec2(0,1)))*uScale/(2.0*cell.y));
+}
+void main(){
+  vec2 size = vec2(textureSize(uHeight,0)), p = vUV*(size-1.0);
+  ivec2 i = ivec2(p); vec2 f = p-vec2(i);
+  vec3 n = normalize(mix(mix(nrm(i), nrm(i+ivec2(1,0)), f.x), mix(nrm(i+ivec2(0,1)), nrm(i+1), f.x), f.y));
+  float h = mix(mix(at(i), at(i+ivec2(1,0)), f.x), mix(at(i+ivec2(0,1)), at(i+1), f.x), f.y);
+  vec3 col = vec3(0.68,0.66,0.63);
+  if(uMode==1){
+    col = mix(vec3(0.16,0.30,0.22), vec3(0.45,0.47,0.24), smoothstep(0.0,0.35,h));
+    col = mix(col, vec3(0.50,0.38,0.27), smoothstep(0.3,0.65,h));
+    col = mix(col, vec3(0.93,0.94,0.96), smoothstep(0.68,0.95,h));
+  } else if(uMode==2){
+    col = mix(vec3(0.25,0.55,0.35), vec3(0.95,0.75,0.2), smoothstep(0.03,0.2,1.0-n.y));
+    col = mix(col, vec3(0.8,0.22,0.15), smoothstep(0.2,0.55,1.0-n.y));
+  } else if(uMode==3) col = texture(uTex, vUV*uTile).rgb;
+  col *= 0.28 + 0.1*n.y + 0.82*max(dot(n,uSun),0.0);
+  if(uWire==1){
+    vec2 g = vUV*float(uN-1), d = abs(fract(g-0.5)-0.5)/max(fwidth(g), vec2(1e-5));
+    float line = 1.0-min(min(d.x,d.y),1.0);
+    col = mix(col, vec3(0.05), line*clamp(1.0-max(fwidth(g).x,fwidth(g).y)*2.0, 0.0, 0.8));
+  }
+  if(uRing>0.0){
+    float d = length(vUV*size-uCursor), w = fwidth(d)*1.5;
+    col = mix(col, vec3(1.0,0.7,0.2), 1.0-smoothstep(0.0, w, abs(d-uRing)));
+  }
+  o = vec4(col,1);
+}`);
+const progPick = program(MESH_VS, `in vec2 vUV; in vec3 vPos; out vec4 o; void main(){ o = vec4(vUV, 1, 1); }`);
+
+const indexBuf = gl.createBuffer();
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuf);
+{
+  const idx = new Uint16Array(CHUNK * CHUNK * 6);
+  for (let y = 0, k = 0; y < CHUNK; y++)
+    for (let x = 0; x < CHUNK; x++) {
+      const a = y * (CHUNK + 1) + x, b = a + CHUNK + 1;
+      idx.set([a, b, a + 1, a + 1, b, b + 1], k); k += 6;
+    }
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+}
+
+// albedo texture slot (checker until the user loads one)
+const albedo = gl.createTexture();
+function setAlbedo(source, w, h) {
+  bind(1, albedo);
+  if (source instanceof Uint8Array) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+}
+{
+  const c = new Uint8Array(16 * 16 * 4);
+  for (let i = 0; i < 256; i++) { const v = ((i % 16 >> 2) + (i >> 6)) & 1 ? 200 : 110; c.set([v, v, v, 255], i * 4); }
+  setAlbedo(c, 16, 16);
+}
+
+// ---------- camera ----------
+const cam = { yaw: 0.6, pitch: 0.75, dist: 3.2, target: [0, 0.08, 0] };
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+const norm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+function basis() {
+  const cp = Math.cos(cam.pitch);
+  const back = [cp * Math.sin(cam.yaw), Math.sin(cam.pitch), cp * Math.cos(cam.yaw)];
+  const right = norm(cross([0, 1, 0], back));
+  return { back, right, up: cross(back, right), eye: cam.target.map((t, i) => t + back[i] * cam.dist) };
+}
+function mvp() {
+  const { back: z, right: x, up: y, eye } = basis();
+  const f = 1 / Math.tan(0.4), a = canvas.width / canvas.height, near = 0.01, far = 50;
+  const A = (far + near) / (near - far), B = 2 * far * near / (near - far);
+  const view = [[...x, -dot(x, eye)], [...y, -dot(y, eye)], [...z, -dot(z, eye)]];
+  const rows = [view[0].map(v => v * f / a), view[1].map(v => v * f), view[2].map((v, i) => A * v + (i === 3 ? B : 0)), view[2].map(v => -v)];
+  const m = new Float32Array(16);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) m[c * 4 + r] = rows[r][c];
+  return m;
+}
+
+const extent = () => { const m = Math.max(W, H); return [2 * W / m, 2 * H / m]; };
+function drawMesh(prog, matrix, n) {
+  const u = prog.u;
+  gl.useProgram(prog.p);
+  bind(0, shown().tex); gl.uniform1i(u.uHeight, 0);
+  gl.uniformMatrix4fv(u.uMVP, false, matrix);
+  gl.uniform1i(u.uN, n);
+  gl.uniform1f(u.uScale, +$('hscale').value);
+  gl.uniform2fv(u.uExtent, extent());
+  const per = Math.floor((n - 2) / CHUNK) + 1;
+  gl.drawElementsInstanced(gl.TRIANGLES, CHUNK * CHUNK * 6, gl.UNSIGNED_SHORT, 0, per * per);
+}
+
+let tool = 'orbit', cursor = null, painting = false, pointer = null, lastHit = null, lastTime = 0, dirty = true;
+const brushSize = () => Math.max(2, Math.pow(+$('size').value, 2) * Math.max(W, H) * 0.25);
+
+// GPU picking: render just the pixel under the pointer and read its UV
+const pickFbo = gl.createFramebuffer();
+{
+  const color = gl.createRenderbuffer(), depth = gl.createRenderbuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, pickFbo);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, color); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA32F, 1, 1);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, 1, 1);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+}
+function pick(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  const nx = (clientX - r.left) / r.width * 2 - 1, ny = 1 - (clientY - r.top) / r.height * 2;
+  const m = mvp();
+  for (let c = 0; c < 4; c++) { // zoom the projection onto that one pixel
+    m[c * 4] = (m[c * 4] - nx * m[c * 4 + 3]) * canvas.width;
+    m[c * 4 + 1] = (m[c * 4 + 1] - ny * m[c * 4 + 3]) * canvas.height;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, pickFbo);
+  gl.viewport(0, 0, 1, 1);
+  gl.enable(gl.DEPTH_TEST);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  drawMesh(progPick, m, Math.min(1024, +$('detail').value));
+  const px = new Float32Array(4);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, px);
+  return px[2] > 0.5 ? [px[0] * (W - 1) + 0.5, px[1] * (H - 1) + 0.5] : null;
+}
+
+function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (t - lastTime) / 1000 || 0.016);
+  lastTime = t;
+  if (!base) return;
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const cw = Math.max(1, canvas.clientWidth * dpr | 0), ch = Math.max(1, canvas.clientHeight * dpr | 0);
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; dirty = true; }
+
+  if (tool !== 'orbit' && pointer && (dirty || painting)) {
+    cursor = pick(pointer.x, pointer.y);
+    if (painting && cursor) {
+      const mode = pointer.invert ? ({ raise: 'lower', lower: 'raise' }[tool] || tool) : tool;
+      dab(mode, lastHit || cursor, cursor, brushSize(), +$('strength').value, +$('brad').value, dt);
+      dirty = true;
+    }
+    lastHit = painting ? cursor : null;
+  }
+  if (!dirty) return;
+  dirty = false;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, cw, ch);
+  gl.enable(gl.DEPTH_TEST);
+  gl.clearColor(0.078, 0.09, 0.102, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const u = progMesh.u, sun = +$('sun').value * Math.PI / 180;
+  gl.useProgram(progMesh.p);
+  bind(1, albedo); gl.uniform1i(u.uTex, 1);
+  gl.uniform3fv(u.uSun, norm([Math.sin(sun), 0.8, -Math.cos(sun)]));
+  gl.uniform1i(u.uMode, +$('mode').value);
+  gl.uniform1i(u.uWire, $('wire').checked ? 1 : 0);
+  gl.uniform1f(u.uTile, +$('tile').value);
+  gl.uniform1f(u.uRing, tool !== 'orbit' && cursor ? brushSize() : 0);
+  gl.uniform2fv(u.uCursor, cursor || [0, 0]);
+  drawMesh(progMesh, mvp(), +$('detail').value);
+}
+// ---------- UI ----------
+let fileName = 'heightmap';
+
+function updateLabels() {
+  $('o_smooth').textContent = (+$('smooth').value).toFixed(2) + (sigma > 0 ? ` (σ ${sigma.toFixed(1)} px)` : '');
+  $('o_hscale').textContent = (+$('hscale').value).toFixed(3);
+  $('o_strength').textContent = (+$('strength').value).toFixed(1);
+  $('o_size').textContent = W ? Math.round(brushSize()) + ' px' : '';
+  $('o_brad').textContent = $('brad').value + ' px';
+  $('o_tile').textContent = $('tile').value + '×';
+  $('o_sun').textContent = $('sun').value + '°';
+}
+function applySmoothing() {
+  const s = +$('smooth').value;
+  sigma = s > 0 && W ? Math.pow(s, 1.5) * Math.max(4, 16 * Math.max(W, H) / 4096) : 0;
+  if (W) resmooth([0, 0, W, H]);
+  updateLabels(); dirty = true;
+}
+let smoothQueued = false;
+$('smooth').addEventListener('input', () => {
+  if (smoothQueued) return;
+  smoothQueued = true;
+  requestAnimationFrame(() => { smoothQueued = false; applySmoothing(); });
+});
+for (const id of ['hscale', 'strength', 'size', 'brad', 'tile', 'sun', 'detail', 'wire', 'mode'])
+  $(id).addEventListener('input', () => { updateLabels(); dirty = true; });
+
+function load(w, h, data, name, note) {
+  setHeightmap(w, h, data);
+  fileName = name;
+  $('info').textContent = note;
+  applySmoothing();
+}
+async function openHeightmap(file) {
+  if (!file) return;
+  say(`Decoding ${file.name}…`, false, true);
+  try {
+    const img = await decodePNG(await file.arrayBuffer(), MAX_SIZE);
+    load(img.w, img.h, img.data, file.name.replace(/\.png$/i, ''),
+      `${file.name}: ${img.w} × ${img.h}, ${img.depth}-bit` + (img.depth < 16 ? '. Fewer than 16 bits can show stair steps; try some smoothing.' : ''));
+    say('Heightmap loaded.');
+  } catch (e) { say(e.message, true); }
+}
+async function openTexture(file) {
+  if (!file) return;
+  try {
+    const bmp = await createImageBitmap(file, { resizeQuality: 'high' });
+    if (Math.max(bmp.width, bmp.height) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error('Texture is too large for this GPU.');
+    setAlbedo(bmp); bmp.close();
+    $('mode').value = '3'; dirty = true;
+  } catch (e) { say('Could not load texture. ' + e.message, true); }
+}
+$('drop').onclick = () => $('file').click();
+$('drop').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } };
+$('file').onchange = e => { openHeightmap(e.target.files[0]); e.target.value = ''; };
+$('texbtn').onclick = () => $('texfile').click();
+$('texfile').onchange = e => { openTexture(e.target.files[0]); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); openHeightmap(e.dataTransfer.files[0]); });
+
+function setTool(t) {
+  endStroke(); painting = false; tool = t; cursor = null; dirty = true;
+  document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+}
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+const undo = () => { if (!painting && history(undoStack, redoStack)) dirty = true; };
+const redo = () => { if (!painting && history(redoStack, undoStack)) dirty = true; };
+$('undo').onclick = undo; $('redo').onclick = redo;
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey) {
+    if (k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+    else if (k === 'y') { e.preventDefault(); redo(); }
+    return;
+  }
+  const t = { 1: 'orbit', 2: 'raise', 3: 'lower', 4: 'blur' }[k];
+  if (t) setTool(t);
+  if (k === '[' || k === ']') { $('size').value = +$('size').value + (k === ']' ? 0.03 : -0.03); updateLabels(); dirty = true; }
+});
+
+// pointer input
+const pointers = new Map();
+let drag = null;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pointers.size > 1) { endStroke(); painting = false; drag = 'pinch'; return; }
+  pointer = { x: e.clientX, y: e.clientY, invert: e.ctrlKey || e.metaKey };
+  if (e.button === 1 || (e.button === 0 && e.shiftKey)) drag = 'pan';
+  else if (e.button === 2 || tool === 'orbit') drag = 'orbit';
+  else if (e.button === 0) { drag = 'paint'; painting = true; stroke = new Map(); lastHit = null; }
+  dirty = true;
+});
+function pan(dx, dy) {
+  const { right, up } = basis(), k = cam.dist * 0.85 / canvas.clientHeight;
+  cam.target = cam.target.map((t, i) => t - right[i] * dx * k + up[i] * dy * k);
+}
+canvas.addEventListener('pointermove', e => {
+  const prev = pointers.get(e.pointerId);
+  pointer = { x: e.clientX, y: e.clientY, invert: e.ctrlKey || e.metaKey };
+  if (tool !== 'orbit') dirty = true;
+  if (!prev) return;
+  const dx = e.clientX - prev[0], dy = e.clientY - prev[1];
+  if (drag === 'pinch' && pointers.size > 1) {
+    const other = [...pointers].find(p => p[0] !== e.pointerId)[1];
+    const before = Math.hypot(prev[0] - other[0], prev[1] - other[1]);
+    const after = Math.hypot(e.clientX - other[0], e.clientY - other[1]);
+    if (after > 0) cam.dist = Math.min(12, Math.max(0.15, cam.dist * before / after));
+    pan(dx / 2, dy / 2); dirty = true;
+  } else if (drag === 'orbit') {
+    cam.yaw -= dx * 0.006;
+    cam.pitch = Math.min(1.55, Math.max(0.05, cam.pitch + dy * 0.006));
+    dirty = true;
+  } else if (drag === 'pan') { pan(dx, dy); dirty = true; }
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+});
+function release(e) {
+  pointers.delete(e.pointerId);
+  if (!pointers.size) { endStroke(); painting = false; drag = null; dirty = true; }
+}
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('pointerleave', () => { if (!painting) { pointer = null; cursor = null; dirty = true; } });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  cam.dist = Math.min(12, Math.max(0.15, cam.dist * Math.exp(e.deltaY * 0.001)));
+  dirty = true;
+}, { passive: false });
+
+// ---------- export ----------
+function save(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+const pause = () => new Promise(r => setTimeout(r, 30));
+$('exppng').onclick = async () => {
+  say('Encoding 16-bit PNG…', false, true); await pause();
+  try { save(await encodePNG16(readHeights(), W, H), fileName + '_edited.png'); say('PNG saved.'); }
+  catch (e) { say('Export failed. ' + e.message, true); }
+};
+$('expobj').onclick = async () => {
+  say('Building OBJ…', false, true); await pause();
+  try {
+    const data = readHeights(), scale = +$('hscale').value, [ex, ez] = extent();
+    const long = Math.min(+$('detail').value, 2048, Math.max(W, H));
+    const nx = Math.max(2, Math.round(long * W / Math.max(W, H))), ny = Math.max(2, Math.round(long * H / Math.max(W, H)));
+    const parts = ['# Heightmap Studio, Y up\n'];
+    let s = '';
+    const flush = () => { if (s.length > 1e6) { parts.push(s); s = ''; } };
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const u = i / (nx - 1), v = j / (ny - 1), x = u * (W - 1), y = v * (H - 1);
+      const x0 = x | 0, y0 = y | 0, x1 = Math.min(W - 1, x0 + 1), y1 = Math.min(H - 1, y0 + 1), fx = x - x0, fy = y - y0;
+      const h = (data[y0*W+x0]*(1-fx) + data[y0*W+x1]*fx)*(1-fy) + (data[y1*W+x0]*(1-fx) + data[y1*W+x1]*fx)*fy;
+      s += `v ${((u - 0.5) * ex).toFixed(6)} ${(h * scale).toFixed(6)} ${((v - 0.5) * ez).toFixed(6)}\nvt ${u.toFixed(6)} ${(1 - v).toFixed(6)}\n`;
+      flush();
+    }
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i + 1, b = a + nx;
+      s += `f ${a}/${a} ${b}/${b} ${a+1}/${a+1}\nf ${a+1}/${a+1} ${b}/${b} ${b+1}/${b+1}\n`;
+      flush();
+    }
+    parts.push(s);
+    save(new Blob(parts, { type: 'model/obj' }), fileName + '.obj');
+    say(`OBJ saved (${nx} × ${ny} vertices).`);
+  } catch (e) { say('Export failed. ' + e.message, true); }
+};
+
+// ---------- start with a sample terrain ----------
+function sample(n) {
+  const hash = (x, y) => { let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967295; };
+  const noise = (x, y) => {
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, u = fx*fx*(3-2*fx), v = fy*fy*(3-2*fy);
+    return (hash(i, j)*(1-u) + hash(i+1, j)*u)*(1-v) + (hash(i, j+1)*(1-u) + hash(i+1, j+1)*u)*v;
+  };
+  const d = new Float32Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let sum = 0, a = 0.5, f = 4 / n;
+    for (let o = 0; o < 7; o++) { sum += a * noise(x * f, y * f); a *= 0.5; f *= 2; }
+    d[y * n + x] = Math.min(1, Math.max(0, (sum - 0.2) * 1.5));
+  }
+  return d;
+}
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); say('The GPU context was lost. Reload the page; unsaved edits are gone.', true, true); });
+load(1024, 1024, sample(1024), 'sample', 'Showing a sample terrain (1024 × 1024).');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
